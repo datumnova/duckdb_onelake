@@ -97,9 +97,8 @@ public:
 	/// @param credentials The credentials object to use (and cache tokens in).
 	/// @param audience The target audience for the token (Fabric or DFS).
 	/// @return The access token string.
-	static string GetAccessToken(OneLakeCredentials &credentials,
-	                             OneLakeTokenAudience audience = OneLakeTokenAudience::Fabric,
-	                             ClientContext *context = nullptr);
+	static string GetAccessToken(ClientContext &context, OneLakeCredentials &credentials,
+	                             OneLakeTokenAudience audience = OneLakeTokenAudience::Fabric);
 
 	/// @brief Drops a Unity Catalog-backed Delta table from Fabric catalog (not storage).
 	/// @param context The client context.

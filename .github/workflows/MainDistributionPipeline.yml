@@ -19,9 +19,12 @@ jobs:
       duckdb_version: v1.4.2
       ci_tools_version: v1.4.2
       extension_name: onelake
-      extra_toolchains: 'rust'
+      extra_toolchains: 'rust;python3'
       exclude_archs: 'linux_amd64_musl;windows_amd64_mingw;windows_arm64;wasm_mvp;wasm_eh;wasm_threads'
       reduced_ci_mode: disabled
+      extra_extension_config: |
+        set(ONELAKE_BUILD_CACHE_PROTOTYPE ON CACHE BOOL "Build native OneLake regression tests" FORCE)
+      test_config: '{"test_env_variables":{"ONELAKE_RUN_NATIVE_TESTS":"1"}}'
 
   code-quality-check:
     name: Code Quality Check
@@ -60,5 +63,5 @@ jobs:
       - name: Lint reader
         working-directory: rust/onelake_table_reader
         run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Test benchmark parsing
-        run: python -m unittest discover -s test -p test_benchmark_reads.py
+      - name: Test offline Python harnesses
+        run: python -m unittest discover -s test -p 'test_*.py'

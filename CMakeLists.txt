@@ -17,7 +17,7 @@ endif()
 project(${TARGET_NAME})
 include_directories(src/include)
 
-option(ONELAKE_BUILD_CACHE_PROTOTYPE "Build the synthetic managed-cache storage test" OFF)
+option(ONELAKE_BUILD_CACHE_PROTOTYPE "Build native cache, schema and credential regression tests" OFF)
 if(ONELAKE_BUILD_CACHE_PROTOTYPE)
   add_executable(onelake_cache_storage_test test/cache/storage_test.cpp test/cache/scan_test.cpp test/cache/directory_test.cpp
                  test/cache/schema_test.cpp

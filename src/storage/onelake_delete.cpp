@@ -201,7 +201,7 @@ SourceResultType PhysicalOneLakeDelete::GetData(ExecutionContext &context, DataC
 	auto delete_start = std::chrono::high_resolution_clock::now();
 
 	// Execute delete via Rust
-	auto token = OneLakeAPI::GetAccessToken(catalog.GetCredentials(), OneLakeTokenAudience::OneLakeDfs);
+	auto token = OneLakeAPI::GetAccessToken(context.client, catalog.GetCredentials(), OneLakeTokenAudience::OneLakeDfs);
 	auto metrics = OneLakeDeltaWriter::Delete(context.client, table_uri, predicate_sql, SerializeTokenJson(token));
 
 	auto delete_end = std::chrono::high_resolution_clock::now();

@@ -332,7 +332,7 @@ void StartArrow(ClientContext &context, const BindData &data, GlobalState &state
 			auto entry = MakeCacheShared<Entry>(BufferAllocator::Get(context), context);
 			entry->revalidate = std::move(opened.revalidate);
 			entry->expires_at = opened.cache_expires_at;
-			state.cache->Put(state.key, entry);
+			data.source->Lifetime().Publish(context, [&] { state.cache->Put(state.key, entry); });
 			auto tee = make_uniq<TeeStream>(context, opened.stream, entry, state.cache, state.key, data.source);
 			opened.stream = std::move(tee);
 		} catch (...) {
@@ -432,7 +432,6 @@ unique_ptr<GlobalTableFunctionState> Init(ClientContext &context, TableFunctionI
 	if (entry) {
 		bool valid = false;
 		try {
-			data.source->Lifetime().Track(context);
 			valid =
 			    enabled && entry->available &&
 			    (entry->complete || (data.partial_limit.IsValid() && entry->rows >= data.partial_limit.GetIndex())) &&
@@ -633,17 +632,19 @@ void OneLakeCacheLifetime::CheckActive() const {
 	}
 }
 
-void OneLakeCacheLifetime::Track(ClientContext &context) {
+void OneLakeCacheLifetime::Publish(ClientContext &context, const std::function<void()> &publish) {
 	if (context.db.get() != &state->db) {
 		throw IOException("OneLake cache attachment belongs to another database");
 	}
 	auto cache = context.registered_state->GetOrCreate<CacheState>("onelake_read_cache", context);
 	lock_guard<mutex> guard(state->lock);
 	CheckActive();
+	bool tracked = false;
 	for (auto it = state->contexts.begin(); it != state->contexts.end();) {
 		auto existing = it->lock();
 		if (existing == cache) {
-			return;
+			tracked = true;
+			break;
 		}
 		if (!existing) {
 			it = state->contexts.erase(it);
@@ -651,7 +652,11 @@ void OneLakeCacheLifetime::Track(ClientContext &context) {
 			++it;
 		}
 	}
-	state->contexts.emplace_back(cache);
+	if (!tracked) {
+		state->contexts.emplace_back(cache);
+	}
+	// Retirement uses the same lifetime -> cache lock order, including first fills.
+	publish();
 }
 
 void OneLakeCacheLifetime::Retire() {

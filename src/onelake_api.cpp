@@ -302,8 +302,8 @@ static long PerformBearerDelete(const string &url, const string &token, string &
 	return response_code;
 }
 
-static string ResolveIcebergCatalogPrefix(const string &workspace_id, const OneLakeLakehouse &lakehouse,
-                                          OneLakeCredentials &credentials) {
+static string ResolveIcebergCatalogPrefix(ClientContext &context, const string &workspace_id,
+                                          const OneLakeLakehouse &lakehouse, OneLakeCredentials &credentials) {
 	string warehouse = BuildWarehouseScope(workspace_id, lakehouse);
 	if (warehouse.empty()) {
 		return string();
@@ -320,7 +320,7 @@ static string ResolveIcebergCatalogPrefix(const string &workspace_id, const OneL
 
 	string prefix = warehouse;
 	try {
-		string token = OneLakeAPI::GetAccessToken(credentials, OneLakeTokenAudience::OneLakeDfs);
+		string token = OneLakeAPI::GetAccessToken(context, credentials, OneLakeTokenAudience::OneLakeDfs);
 		string config_url = string(ICEBERG_TABLE_API_BASE) + "/v1/config?warehouse=" + UrlEncodeComponent(warehouse);
 		string config_response = PerformBearerGet(config_url, token);
 		Json::Value config_json;
@@ -344,9 +344,9 @@ static string ResolveIcebergCatalogPrefix(const string &workspace_id, const OneL
 	return prefix;
 }
 
-static bool TryFetchDeltaTableInfo(const string &workspace_id, const OneLakeLakehouse &lakehouse,
-                                   const string &schema_name, const string &table_name, OneLakeCredentials &credentials,
-                                   OneLakeTableInfo &out) {
+static bool TryFetchDeltaTableInfo(ClientContext &context, const string &workspace_id,
+                                   const OneLakeLakehouse &lakehouse, const string &schema_name,
+                                   const string &table_name, OneLakeCredentials &credentials, OneLakeTableInfo &out) {
 	if (workspace_id.empty() || lakehouse.id.empty() || table_name.empty()) {
 		return false;
 	}
@@ -360,7 +360,7 @@ static bool TryFetchDeltaTableInfo(const string &workspace_id, const OneLakeLake
 	if (!catalog_name.empty()) {
 		url += "?catalog_name=" + UrlEncodeComponent(catalog_name);
 	}
-	string token = OneLakeAPI::GetAccessToken(credentials, OneLakeTokenAudience::OneLakeDfs);
+	string token = OneLakeAPI::GetAccessToken(context, credentials, OneLakeTokenAudience::OneLakeDfs);
 	string response = PerformBearerGet(url, token);
 	Json::Value root;
 	Json::Reader reader;
@@ -394,13 +394,13 @@ static bool TryFetchDeltaTableInfo(const string &workspace_id, const OneLakeLake
 	return true;
 }
 
-static bool TryFetchIcebergTableInfo(const string &workspace_id, const OneLakeLakehouse &lakehouse,
-                                     const string &schema_name, const string &table_name,
-                                     OneLakeCredentials &credentials, OneLakeTableInfo &out) {
+static bool TryFetchIcebergTableInfo(ClientContext &context, const string &workspace_id,
+                                     const OneLakeLakehouse &lakehouse, const string &schema_name,
+                                     const string &table_name, OneLakeCredentials &credentials, OneLakeTableInfo &out) {
 	if (workspace_id.empty() || table_name.empty()) {
 		return false;
 	}
-	string prefix = ResolveIcebergCatalogPrefix(workspace_id, lakehouse, credentials);
+	string prefix = ResolveIcebergCatalogPrefix(context, workspace_id, lakehouse, credentials);
 	if (prefix.empty()) {
 		return false;
 	}
@@ -414,7 +414,7 @@ static bool TryFetchIcebergTableInfo(const string &workspace_id, const OneLakeLa
 	suffix.push_back(table_name);
 	string path = BuildIcebergPath(prefix, suffix);
 	string url = string(ICEBERG_TABLE_API_BASE) + "/" + path;
-	string token = OneLakeAPI::GetAccessToken(credentials, OneLakeTokenAudience::OneLakeDfs);
+	string token = OneLakeAPI::GetAccessToken(context, credentials, OneLakeTokenAudience::OneLakeDfs);
 	string response = PerformBearerGet(url, token);
 	Json::Value root;
 	Json::Reader reader;
@@ -546,14 +546,14 @@ static vector<string> IcebergListTables(const string &prefix, const vector<strin
 	return tables;
 }
 
-static vector<OneLakeTable> FetchIcebergTables(const string &workspace_id, const OneLakeLakehouse &lakehouse,
-                                               OneLakeCredentials &credentials) {
+static vector<OneLakeTable> FetchIcebergTables(ClientContext &context, const string &workspace_id,
+                                               const OneLakeLakehouse &lakehouse, OneLakeCredentials &credentials) {
 	vector<OneLakeTable> tables;
 	string warehouse = BuildWarehouseScope(workspace_id, lakehouse);
 	if (warehouse.empty()) {
 		return tables;
 	}
-	string token = OneLakeAPI::GetAccessToken(credentials, OneLakeTokenAudience::OneLakeDfs);
+	string token = OneLakeAPI::GetAccessToken(context, credentials, OneLakeTokenAudience::OneLakeDfs);
 	string config_url = string(ICEBERG_TABLE_API_BASE) + "/v1/config?warehouse=" + UrlEncodeComponent(warehouse);
 	string prefix = warehouse;
 	try {
@@ -597,8 +597,8 @@ static vector<OneLakeTable> FetchIcebergTables(const string &workspace_id, const
 	return tables;
 }
 
-string OneLakeAPI::GetAccessToken(OneLakeCredentials &credentials, OneLakeTokenAudience audience,
-                                  ClientContext *context) {
+string OneLakeAPI::GetAccessToken(ClientContext &context, OneLakeCredentials &credentials,
+                                  OneLakeTokenAudience audience) {
 	std::lock_guard<std::mutex> guard(*credentials.token_mutex);
 	const auto &scope = ScopeForAudience(audience);
 	auto current_time = Timestamp::GetCurrentTimestamp();
@@ -608,7 +608,7 @@ string OneLakeAPI::GetAccessToken(OneLakeCredentials &credentials, OneLakeTokenA
 			if (step == "env") {
 				auto &variable = audience == OneLakeTokenAudience::Fabric ? credentials.env_fabric_variable
 				                                                          : credentials.env_storage_variable;
-				auto token = ResolveTokenFromContextOrEnv(context, variable);
+				auto token = ResolveTokenFromContextOrEnv(&context, variable);
 				if (!token.empty()) {
 					return token;
 				}
@@ -725,7 +725,7 @@ string OneLakeAPI::MakeAPIRequest(ClientContext &context, const string &url, One
                                   bool allow_not_found) {
 	(void)context;
 
-	string access_token = GetAccessToken(credentials, OneLakeTokenAudience::Fabric, &context);
+	string access_token = GetAccessToken(context, credentials, OneLakeTokenAudience::Fabric);
 
 	CURL *curl;
 	CURLcode res;
@@ -1058,7 +1058,7 @@ vector<OneLakeTable> OneLakeAPI::GetTables(ClientContext &context, const string 
 	}
 
 	try {
-		auto iceberg_tables = FetchIcebergTables(workspace_id, lakehouse, credentials);
+		auto iceberg_tables = FetchIcebergTables(context, workspace_id, lakehouse, credentials);
 		for (auto &table : iceberg_tables) {
 			register_table(std::move(table));
 		}
@@ -1079,7 +1079,7 @@ vector<OneLakeSchema> OneLakeAPI::GetSchemas(ClientContext &context, const strin
 	             "/api/2.1/unity-catalog/schemas?catalog_name=" + lakehouse_name + ".Lakehouse";
 
 	// Use DFS scope for Unity Catalog API
-	string access_token = GetAccessToken(credentials, OneLakeTokenAudience::OneLakeDfs);
+	string access_token = GetAccessToken(context, credentials, OneLakeTokenAudience::OneLakeDfs);
 
 	CURL *curl = curl_easy_init();
 	if (!curl) {
@@ -1158,7 +1158,7 @@ vector<OneLakeTable> OneLakeAPI::GetTablesFromSchema(ClientContext &context, con
 	             ".Lakehouse&schema_name=" + schema_name;
 
 	// Use DFS scope for Unity Catalog API
-	string access_token = GetAccessToken(credentials, OneLakeTokenAudience::OneLakeDfs);
+	string access_token = GetAccessToken(context, credentials, OneLakeTokenAudience::OneLakeDfs);
 
 	CURL *curl = curl_easy_init();
 	if (!curl) {
@@ -1249,18 +1249,22 @@ OneLakeTableInfo OneLakeAPI::GetTableInfo(ClientContext &context, const string &
 	bool prefer_iceberg = StringUtil::CIEquals(table_info.format, "iceberg");
 	bool success = false;
 	if (prefer_iceberg) {
-		success = TryFetchIcebergTableInfo(workspace_id, lakehouse, schema_name, table_name, credentials, table_info);
+		success = TryFetchIcebergTableInfo(context, workspace_id, lakehouse, schema_name, table_name, credentials,
+		                                   table_info);
 	} else {
-		success = TryFetchDeltaTableInfo(workspace_id, lakehouse, schema_name, table_name, credentials, table_info);
+		success =
+		    TryFetchDeltaTableInfo(context, workspace_id, lakehouse, schema_name, table_name, credentials, table_info);
 	}
 	if (!success && !prefer_iceberg) {
 		// If the caller did not specify a schema, attempting the Iceberg endpoint can still succeed for
 		// mixed Lakehouses.
-		success = TryFetchIcebergTableInfo(workspace_id, lakehouse, schema_name, table_name, credentials, table_info);
+		success = TryFetchIcebergTableInfo(context, workspace_id, lakehouse, schema_name, table_name, credentials,
+		                                   table_info);
 	}
 	if (!success && prefer_iceberg) {
 		// Allow Delta fallback for Iceberg hints in environments where the Iceberg API is disabled.
-		success = TryFetchDeltaTableInfo(workspace_id, lakehouse, schema_name, table_name, credentials, table_info);
+		success =
+		    TryFetchDeltaTableInfo(context, workspace_id, lakehouse, schema_name, table_name, credentials, table_info);
 	}
 	if (!success) {
 		table_info.has_metadata = false;
@@ -1277,7 +1281,7 @@ vector<string> OneLakeAPI::ListDirectory(ClientContext &context, const string &a
 		throw InvalidInputException("Invalid abfss path: %s", abfss_path);
 	}
 
-	auto token = GetAccessToken(credentials, OneLakeTokenAudience::OneLakeDfs);
+	auto token = GetAccessToken(context, credentials, OneLakeTokenAudience::OneLakeDfs);
 	CURL *curl = curl_easy_init();
 	if (!curl) {
 		throw InternalException("Failed to initialize CURL for OneLake directory listing");
@@ -1384,7 +1388,7 @@ void OneLakeAPI::DropUnityCatalogTable(ClientContext &context, const string &wor
 		url += "?catalog_name=" + UrlEncodeComponent(catalog_name);
 	}
 	// Unity Catalog API uses DFS scope
-	string token = OneLakeAPI::GetAccessToken(credentials, OneLakeTokenAudience::OneLakeDfs);
+	string token = OneLakeAPI::GetAccessToken(context, credentials, OneLakeTokenAudience::OneLakeDfs);
 	string body;
 	long code = PerformBearerDelete(url, token, body, 60L);
 	if (code == 404 && allow_not_found) {

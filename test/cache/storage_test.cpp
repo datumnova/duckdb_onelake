@@ -13,6 +13,7 @@ void TestCachedScan(DuckDB &db);
 void TestCatalogRetirement();
 void TestCacheDirectory(const string &directory);
 void TestTableSchema();
+void TestCredentialContext();
 
 void TestMetadataAccounting() {
 	DBConfig config;
@@ -230,6 +231,7 @@ int main(int argc, char **argv) {
 		config.options.temporary_directory = argv[1];
 		TestCacheDirectory(argv[1]);
 		TestTableSchema();
+		TestCredentialContext();
 		DuckDB db(nullptr, &config);
 		RegisterOneLakeCacheStorage(*db.instance);
 		TestParquet(db);

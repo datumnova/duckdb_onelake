@@ -13,14 +13,47 @@
 #include "onelake_cached_scan.hpp"
 #include "onelake_cache_storage.hpp"
 #include "onelake_read_metrics.hpp"
+#include "onelake_api.hpp"
+#include "storage/onelake_http_util.hpp"
+#include "duckdb/main/secret/secret_manager.hpp"
 
 #include <iostream>
 #include <chrono>
 #include <algorithm>
+#include <cstdlib>
 
 using namespace duckdb;
 
 namespace {
+class ScopedEnvironment {
+public:
+	explicit ScopedEnvironment(const char *name) : name(name) {
+		auto value = std::getenv(name);
+		if (value) {
+			previous = value;
+		}
+		Set(nullptr);
+	}
+	~ScopedEnvironment() {
+		Set(previous ? previous->c_str() : nullptr);
+	}
+	void Set(const char *value) {
+#ifdef _WIN32
+		_putenv_s(name, value ? value : "");
+#else
+		if (value) {
+			setenv(name, value, 1);
+		} else {
+			unsetenv(name);
+		}
+#endif
+	}
+
+private:
+	const char *name;
+	std::optional<string> previous;
+};
+
 struct Fixture {
 	shared_ptr<OneLakeCacheLifetime> lifetime;
 	idx_t opens = 0;
@@ -32,6 +65,7 @@ struct Fixture {
 	bool validation = true;
 	bool fail = false;
 	bool cancel = false;
+	bool retire_on_open = false;
 	idx_t probes = 0;
 	vector<string> names {"Price", "id"};
 	vector<LogicalType> types {LogicalType::DOUBLE, LogicalType::BIGINT};
@@ -162,6 +196,9 @@ public:
 	}
 	OneLakeOpenedRead Open(ClientContext &context, const vector<string> &columns) override {
 		CheckIdentity(context);
+		if (fixture->retire_on_open) {
+			lifetime->Retire();
+		}
 		if (columns.empty()) {
 			throw InternalException("Binding must not open a read");
 		}
@@ -561,6 +598,63 @@ void TestTTL(DuckDB &db) {
 }
 } // namespace
 
+void TestCredentialContext() {
+	ScopedEnvironment storage_env("ONELAKE_SYNTHETIC_STORAGE");
+	ScopedEnvironment fabric_env("ONELAKE_SYNTHETIC_FABRIC");
+	DBConfig config;
+	config.options.temporary_directory = "";
+	DuckDB db(nullptr, &config);
+	Connection connection(db), other(db);
+	Query(connection, "LOAD onelake");
+	Query(connection, "CREATE SECRET context_test (TYPE ONELAKE, PROVIDER credential_chain, CHAIN 'env')");
+	Query(connection, "ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' "
+	                  "AS context_files (TYPE ONELAKE)");
+	auto attached = DatabaseManager::Get(*db.instance).GetDatabase("context_files");
+	auto &catalog = static_cast<OneLakeCatalog &>(attached->GetCatalog());
+	auto &credentials = catalog.GetCredentials();
+	credentials.env_storage_variable = "ONELAKE_SYNTHETIC_STORAGE";
+	credentials.env_fabric_variable = "ONELAKE_SYNTHETIC_FABRIC";
+	Query(connection, "SET VARIABLE ONELAKE_SYNTHETIC_STORAGE='session-storage'");
+	Query(connection, "SET VARIABLE ONELAKE_SYNTHETIC_FABRIC='session-fabric'");
+	Query(other, "SET VARIABLE ONELAKE_SYNTHETIC_STORAGE='other-storage'");
+	auto token = [&](Connection &owner, OneLakeTokenAudience audience) {
+		return OneLakeAPI::GetAccessToken(*owner.context, credentials, audience);
+	};
+	Check(token(connection, OneLakeTokenAudience::OneLakeDfs) == "session-storage", "Session Storage token missing");
+	Check(token(connection, OneLakeTokenAudience::Fabric) == "session-fabric", "Token audiences were mixed");
+	Check(token(other, OneLakeTokenAudience::OneLakeDfs) == "other-storage", "Session tokens crossed connections");
+	Query(connection, "SET VARIABLE ONELAKE_SYNTHETIC_STORAGE='replacement-storage'");
+	Check(token(connection, OneLakeTokenAudience::OneLakeDfs) == "replacement-storage", "Env token was cached");
+	storage_env.Set("process-storage");
+	fabric_env.Set("process-fabric");
+	Check(token(connection, OneLakeTokenAudience::OneLakeDfs) == "replacement-storage",
+	      "Process token overrode session Storage token");
+	Check(token(connection, OneLakeTokenAudience::Fabric) == "session-fabric",
+	      "Process token overrode session Fabric token");
+	Query(other, "RESET VARIABLE ONELAKE_SYNTHETIC_STORAGE");
+	Check(token(other, OneLakeTokenAudience::OneLakeDfs) == "process-storage",
+	      "Env fallback ignored the process token");
+	credentials.token_cache["https://storage.azure.com/.default"] = {
+	    "cached-cli", Timestamp::FromEpochMicroSeconds(4102444800000000)};
+	credentials.credential_chain = "env;cli";
+	Check(token(connection, OneLakeTokenAudience::OneLakeDfs) == "replacement-storage",
+	      "CLI cache overrode env-first order");
+	credentials.credential_chain = "cli;env";
+	Check(token(connection, OneLakeTokenAudience::OneLakeDfs) == "cached-cli", "CLI-first order was ignored");
+	credentials.credential_chain = "env";
+
+	Query(connection, "BEGIN");
+	EnsureHttpBearerSecret(*connection.context, catalog, nullptr);
+	auto secret = SecretManager::Get(*connection.context)
+	                  .GetSecretByName(CatalogTransaction::GetSystemCatalogTransaction(*connection.context),
+	                                   catalog.GetWorkspaceId());
+	Check(secret && dynamic_cast<const KeyValueSecret &>(*secret->secret).TryGetValue("bearer_token").ToString() ==
+	                    "replacement-storage",
+	      "Direct-file bearer setup ignored the session Storage token");
+	Query(connection, "COMMIT");
+	std::cout << "Connection-local credentials reach direct-file bearer setup without network access\n";
+}
+
 void TestCatalogRetirement() {
 	DBConfig config;
 	config.options.temporary_directory = "";
@@ -695,7 +789,78 @@ void TestCatalogRetirement() {
 	std::cout << "SQL DETACH retired cached prepared scans before catalog destruction\n";
 }
 
+void TestFirstFillRetirement(const string &directory) {
+	DBConfig config;
+	config.options.temporary_directory = directory;
+	DuckDB db(nullptr, &config);
+	Connection complete(db), partial(db);
+	if (directory.empty()) {
+		Query(complete, "SET temp_directory=''");
+	}
+	Query(complete, "LOAD onelake");
+	Query(complete, "CREATE SECRET first_fill (TYPE ONELAKE, PROVIDER credential_chain, CHAIN 'env')");
+	Query(complete, "ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-000000000002' "
+	                "AS first_fill_catalog (TYPE ONELAKE, READ_MODE 'TABLE_API')");
+	auto attached = DatabaseManager::Get(*db.instance).GetDatabase("first_fill_catalog");
+	auto fixture = make_shared_ptr<Fixture>();
+	fixture->lifetime = static_cast<OneLakeCatalog &>(attached->GetCatalog()).ReadCacheLifetime();
+	if (!directory.empty()) {
+		Query(complete, "SET memory_limit='8MB'; SET max_temp_directory_size='64MB'");
+		fixture->rows = 131072;
+	}
+	auto function = OneLakeCachedScanFunction();
+	function.name = "first_fill_fixture";
+	function.bind = Bind;
+	function.function_info = make_shared_ptr<Info>(make_shared_ptr<Source>(fixture));
+	ExtensionLoader loader(*db.instance, "first_fill_tests");
+	loader.RegisterFunction(std::move(function));
+	auto &manager = BufferManager::GetBufferManager(*db.instance);
+	// Initialize empty connection registries (including MSVC map sentinels), without a fill or hit.
+	fixture->validation = false;
+	Query(complete, "SELECT sum(Price) FROM first_fill_fixture()");
+	Query(partial, "SELECT Price FROM first_fill_fixture() LIMIT 10");
+	OneLakeCacheStorage::Get(*complete.context);
+	OneLakeCacheStorage::Get(*partial.context);
+	fixture->validation = true;
+	auto opens = fixture->opens;
+	auto baseline = manager.GetUsedMemory();
+	Query(complete, "SELECT sum(Price) FROM first_fill_fixture()");
+	Query(partial, "SELECT Price FROM first_fill_fixture() LIMIT 10");
+	Check(fixture->opens == opens + 2, "First-fill regression unexpectedly reused a cache");
+	Check(manager.GetUsedMemory() > baseline, "First fills did not retain managed data");
+	if (!directory.empty()) {
+		Check(manager.GetUsedSwap() > 0, "First-fill retirement did not exercise spill");
+	}
+	Query(complete, "DETACH first_fill_catalog");
+	Check(manager.GetUsedMemory() == baseline, "First-fill retirement retained managed data");
+	Check(manager.GetUsedSwap() == 0, "First-fill retirement retained spilled data");
+	fixture->lifetime->Retire();
+	Check(manager.GetUsedMemory() == baseline, "Repeated retirement changed managed accounting");
+	bool published = false;
+	try {
+		fixture->lifetime->Publish(*complete.context, [&] { published = true; });
+	} catch (const IOException &) {
+	}
+	Check(!published, "Retirement allowed a subsequent publication");
+
+	fixture->lifetime = make_shared_ptr<OneLakeCacheLifetime>(*db.instance);
+	fixture->rows = 8192;
+	fixture->retire_on_open = true;
+	auto late_function = OneLakeCachedScanFunction();
+	late_function.name = "retired_fill_fixture";
+	late_function.bind = Bind;
+	late_function.function_info = make_shared_ptr<Info>(make_shared_ptr<Source>(fixture));
+	loader.RegisterFunction(std::move(late_function));
+	baseline = manager.GetUsedMemory();
+	Check(Scalar(complete, "SELECT sum(Price)::BIGINT FROM retired_fill_fixture()") == 33550336,
+	      "Retirement during open failed the already-admitted source");
+	Check(manager.GetUsedMemory() == baseline, "Retirement during open published retained cache data");
+	std::cout << "Complete and partial first fills retired across connections without a cache hit\n";
+}
+
 void TestCachedScan(DuckDB &db) {
+	TestFirstFillRetirement(BufferManager::GetBufferManager(*db.instance).GetTemporaryDirectory());
+	TestFirstFillRetirement("");
 	TestCountProjection(db);
 	TestMetadataExecution(db);
 	TestTTL(db);

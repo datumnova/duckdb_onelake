@@ -176,7 +176,7 @@ string OneLakeTableAPI::Token(ClientContext &context, OneLakeCredentials &creden
 	if (metrics) {
 		metrics->Add(ReadPhase::SHARED, ReadMetric::TOKEN_CALLS, 1);
 	}
-	auto token = OneLakeAPI::GetAccessToken(credentials, audience, &context);
+	auto token = OneLakeAPI::GetAccessToken(context, credentials, audience);
 	if (token.size() > 65536 || token.find_first_of("\r\n") != string::npos) {
 		throw IOException("Invalid OneLake caller token");
 	}

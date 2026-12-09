@@ -14,7 +14,7 @@ public:
 	~OneLakeCacheLifetime();
 	const string &Id() const;
 	void CheckActive() const;
-	void Track(ClientContext &context);
+	void Publish(ClientContext &context, const std::function<void()> &publish);
 	void Retire();
 
 private:

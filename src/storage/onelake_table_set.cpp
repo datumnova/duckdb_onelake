@@ -564,9 +564,9 @@ optional_ptr<CatalogEntry> OneLakeTableSet::CreateTable(ClientContext &context, 
 	ONELAKE_LOG_INFO(&context, "[create_table] Options JSON: %s", options_json.c_str());
 
 	// Get access token
-	string token_json = "{\"storageToken\":\"" +
-	                    OneLakeAPI::GetAccessToken(onelake_catalog.GetCredentials(), OneLakeTokenAudience::OneLakeDfs) +
-	                    "\"}";
+	string token_json =
+	    "{\"storageToken\":\"" +
+	    OneLakeAPI::GetAccessToken(context, onelake_catalog.GetCredentials(), OneLakeTokenAudience::OneLakeDfs) + "\"}";
 
 	// Convert columns to vector for CreateTable
 	vector<ColumnDefinition> columns_vec;
@@ -685,9 +685,9 @@ void OneLakeTableSet::DropEntry(ClientContext &context, DropInfo &info) {
 	    "abfss://" + workspace_id + "@onelake.dfs.fabric.microsoft.com/" + lakehouse_id + "/Tables/" + info.name + "/";
 
 	// Build token/options and drop from storage
-	string token_json = "{\"storageToken\":\"" +
-	                    OneLakeAPI::GetAccessToken(onelake_catalog.GetCredentials(), OneLakeTokenAudience::OneLakeDfs) +
-	                    "\"}";
+	string token_json =
+	    "{\"storageToken\":\"" +
+	    OneLakeAPI::GetAccessToken(context, onelake_catalog.GetCredentials(), OneLakeTokenAudience::OneLakeDfs) + "\"}";
 	string options_json = "{\"deleteData\":true}";
 
 	// --- Performance profiling: log timing for storage delete ---

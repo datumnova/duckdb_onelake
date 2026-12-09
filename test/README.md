@@ -22,10 +22,24 @@ Windows x64 MSVC. Reduced-matrix mode is disabled. WebAssembly, Windows ARM64,
 MinGW and Linux musl are excluded from this initial matrix.
 
 An independent offline job runs the Rust reader's locked tests, formatting and
-strict Clippy checks, plus the Python benchmark tests, on Linux, Windows and
+strict Clippy checks, plus all Python harness tests, on Linux, Windows and
 macOS runners. These checks use no Fabric credentials. The ignored live reader
-test is not enabled. The native cache suite remains an explicit test target;
-run it using the instructions below.
+test is not enabled.
+
+The native distribution matrix enables `ONELAKE_BUILD_CACHE_PROTOTYPE` and sets
+`ONELAKE_RUN_NATIVE_TESTS=1` for its test step. The root Makefile then runs
+`test/run_native_checks.py` before the ordinary extension SQL tests. This requires
+the native cache/schema/credential executable, runs it in a private temporary
+directory, and enables the Python shell smoke against that build's shell.
+Windows uses PowerShell 7 (`pwsh`) and the ACL/junction fixture; POSIX uses a
+resolved, mode-0700 directory. Missing binaries or failing tests fail the job.
+Unavailable symlink fixtures are reported, not counted as coverage.
+
+To run the same checks locally after building the cache target and shell:
+
+```powershell
+python test\run_native_checks.py --build-dir build\release
+```
 
 **Configured CI is not completed platform validation.** Builds and tests must
 pass on a platform before claiming support for it; they may run locally.
@@ -267,7 +281,9 @@ Cache-local fill errors discard the entry and continue the same Arrow stream.
 Cache-read errors can fall back to a fresh authorized stream only before any
 output; after output they fail the query, never replaying it.
 
-Files and manifests are connection-private. Attachment retirement removes its
+Files and manifests are connection-private. Publication registers a connection
+with its attachment before the first hit and is serialized with retirement.
+Attachment retirement removes its
 entries across owning connections, invalidates their byte ranges, and rejects
 old prepared scans. A new attachment gets a new namespace. Already-running
 readers can retain their backing objects until they release their handles.

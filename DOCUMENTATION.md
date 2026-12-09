@@ -38,6 +38,13 @@ The DuckDB OneLake extension enables seamless integration between DuckDB and Mic
 
 ## Request Workflow
 
+This diagram describes `DIRECT_FILES`. For `TABLE_API`, endpoint/catalog discovery
+and Get table metadata establish the bind schema without opening a read session.
+Execution requests projected Arrow streams, validates their schema, and evaluates
+remaining SQL locally. An explicitly enabled TTL cache may reuse previously
+authorized results; it is not a fresh authorization check. Neither mode falls
+back to the other.
+
 The following diagram illustrates the flow of a request from attachment to data retrieval, highlighting the performance optimizations:
 
 ```mermaid
@@ -205,13 +212,15 @@ CREATE SECRET onelake (
 
 #### 3. Credential Chain
 
-Supports multiple authentication fallback mechanisms:
+Supports the explicitly ordered `cli` and `env` steps. `cli` uses Azure CLI only,
+not the SDK's default credential chain. Service principal authentication is a
+separate provider, as shown above; managed identity is not a chain step.
 
 ```sql
 CREATE SECRET onelake (
     TYPE ONELAKE,
     PROVIDER credential_chain,
-    CHAIN 'cli;service_principal;managed_identity'
+    CHAIN 'cli;env'
 );
 ```
 

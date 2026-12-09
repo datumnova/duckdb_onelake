@@ -22,9 +22,10 @@ automatically switch between modes, including after an access error. Direct-file
 reads require the caller's storage permissions and are not a permission bypass;
 this reader does not apply RLS/CLS rules locally.
 
-**Migration:** if you previously omitted READ_MODE to use secured Arrow reads,
-add `READ_MODE 'TABLE_API'` to your ATTACH statements. Mode selection is fixed for
-an attachment; detach and reattach to change it.
+**Compatibility:** the upstream direct-file default is unchanged. Users of earlier
+experimental versions of this feature branch that selected Arrow implicitly must
+add `READ_MODE 'TABLE_API'`. Mode selection is fixed for an attachment; detach and
+reattach to change it.
 
 ### Direct Parquet reads (default)
 
@@ -96,8 +97,8 @@ ATTACH '<workspace-id>/<item-id>' AS cached
 ```
 
 PARQUET requires TABLE_API and a positive integer `READ_CACHE_TTL_SECONDS`.
-This time-to-live (TTL) has no default; 300 seconds is an example. Existing PARQUET requests without a
-TTL now fail. TTL is measured from the execution read's start, includes filling
+This time-to-live (TTL) has no default; 300 seconds is an example. PARQUET requests from earlier
+experimental branch versions must now supply a TTL. TTL is measured from the execution read's start, includes filling
 the cache, and is never extended by hits. Expiry prevents new hits; already-running
 queries may finish. This is not immediate revocation enforcement or secure
 deletion. The extension does not call the administrative dataAccessRoles API.
