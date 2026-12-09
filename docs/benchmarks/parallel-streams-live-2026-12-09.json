@@ -1,0 +1,143 @@
+{
+  "measured_on": "2026-12-09",
+  "query": "SELECT COUNT(*) AS matching_rows FROM lake.dbo.store_returns WHERE sr_return_amt > 1000",
+  "reader_changes_commit": "79004c8f3b241c279e6b4435383f378538ec79f5",
+  "build_provenance": "Shell rebuilt earlier in the session from working-tree reader changes subsequently committed as reader_changes_commit.",
+  "shell_sha256": "32a43f81b33e10d875c998d2824b0a69d1dfd262939617cd56bbd4e08a9bacba",
+  "host": {
+    "os": "Windows",
+    "logical_processors": 14,
+    "other_host_activity_controlled": false
+  },
+  "settings": {
+    "read_mode": "TABLE_API",
+    "read_only": true,
+    "read_cache": "OFF",
+    "enable_external_file_cache": false,
+    "memory_limit": "4GB",
+    "read_metrics": true,
+    "explicit_prepare": false,
+    "profiling": false,
+    "warmups": 0,
+    "measured_executions_per_setting": 1,
+    "order": [1, 16]
+  },
+  "measurement": {
+    "query_timer": "SQL binding and execution; excludes credentials, initial ATTACH and metrics collection.",
+    "cpu": "Shell process user plus system CPU during the query, including worker threads.",
+    "memory": "OS process peak working set, including startup/setup; not DuckDB-managed memory.",
+    "provider": "Windows GetProcessMemoryInfo/GetProcessTimes",
+    "nominal_sample_interval_seconds": 0.02,
+    "stream_bytes": "Consumed response-body bytes, not HTTP/TLS wire bytes.",
+    "limitations": "One sequential execution per setting; no cache flush, randomized order, shared source snapshot, or controlled service/network load. Not a statistical or causal speedup claim."
+  },
+  "attempts": [
+    {
+      "threads": 1,
+      "status": "success",
+      "source_report_index": 0,
+      "source_attempt_index": 0,
+      "onelake_install_mode": "STATICALLY_LINKED",
+      "timing": {
+        "seconds": 450.875,
+        "user_seconds": 16.4375,
+        "system_seconds": 13.765625,
+        "cpu_seconds": 30.203125
+      },
+      "resources": {
+        "samples": 14275,
+        "missing_samples": 0,
+        "query_sampled_peak_working_set_bytes": 212725760,
+        "query_sampled_peak_private_bytes": 213696512,
+        "process_peak_working_set_bytes": 236068864
+      },
+      "result": {
+        "matching_rows": 81728635
+      },
+      "metrics": {
+        "schema.allocation_requests": 0,
+        "schema.stream_requests": 0,
+        "execution.allocation_requests": 1,
+        "execution.stream_requests": 16,
+        "execution.stream_bytes": 4644177552,
+        "execution.batches": 135,
+        "execution.rows": 288009578,
+        "execution.output_rows": 288009578,
+        "execution.completions": 1,
+        "execution.errors": 0,
+        "execution.allocated_streams": 16,
+        "execution.peak_active_streams": 1
+      }
+    },
+    {
+      "threads": 16,
+      "status": "success",
+      "source_report_index": 1,
+      "source_attempt_index": 0,
+      "onelake_install_mode": "STATICALLY_LINKED",
+      "timing": {
+        "seconds": 379.524,
+        "user_seconds": 21.8125,
+        "system_seconds": 19.796875,
+        "cpu_seconds": 41.609375
+      },
+      "resources": {
+        "samples": 12232,
+        "missing_samples": 0,
+        "query_sampled_peak_working_set_bytes": 802770944,
+        "query_sampled_peak_private_bytes": 782200832,
+        "process_peak_working_set_bytes": 802840576
+      },
+      "result": {
+        "matching_rows": 81728635
+      },
+      "metrics": {
+        "schema.allocation_requests": 0,
+        "schema.stream_requests": 0,
+        "execution.allocation_requests": 1,
+        "execution.stream_requests": 16,
+        "execution.stream_bytes": 4644177552,
+        "execution.batches": 135,
+        "execution.rows": 288009578,
+        "execution.output_rows": 288009578,
+        "execution.completions": 1,
+        "execution.errors": 0,
+        "execution.allocated_streams": 16,
+        "execution.peak_active_streams": 16
+      }
+    }
+  ],
+  "rounded_comparison": {
+    "elapsed_seconds_saved": 71.351,
+    "elapsed_reduction_percent": 15.8,
+    "speedup": 1.19,
+    "cpu_increase_percent": 37.8,
+    "process_peak_memory_ratio": 3.4
+  },
+  "excluded_attempts": [
+    {
+      "threads": 16,
+      "source_report_index": 0,
+      "source_attempt_index": 1,
+      "status": "not_started",
+      "reason": "credential_lifetime_too_short",
+      "child_started": false,
+      "read_allocation_started": false,
+      "continuation": "Storage token minimum lifetime stayed at 600 seconds; Fabric setup/binding token minimum changed to 120 seconds. The unrun configuration was launched separately; no partial query was retried."
+    }
+  ],
+  "source_reports": [
+    {
+      "filename": "store-returns-1-vs-16.json",
+      "sha256": "50f60c020cd87b337391708c7d0fbf43bc82004b97d05cd0a93577d60136dde4",
+      "started_at": "2026-12-09T17:48:30.658613+00:00",
+      "finished_at": "2026-12-09T17:56:11.353605+00:00"
+    },
+    {
+      "filename": "store-returns-16-continuation.json",
+      "sha256": "fa5ba0e546f53b118cd1c8a02ccd74375788b37d837b0e56a977585f0a2c8f8d",
+      "started_at": "2026-12-09T17:57:36.187388+00:00",
+      "finished_at": "2026-12-09T18:03:58.975154+00:00"
+    }
+  ]
+}

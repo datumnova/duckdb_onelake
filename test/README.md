@@ -455,6 +455,13 @@ failure ends the scan.
 See the [2026-11-18 local benchmark results](../docs/benchmarks/parallel-streams-synthetic-2026-11-18.md)
 for measured scaling, CPU/memory trade-offs, controls, and machine-readable evidence.
 
+The [2026-12-09 live 1-versus-16-worker comparison](../docs/benchmarks/parallel-streams-live-2026-12-09.md)
+observed 15.8% less elapsed time (1.19x speedup), with 37.8% more CPU time and
+3.40x process peak memory. Both runs consumed all 16 allocated streams and returned
+the same count; the parallel run reached 16 open streams. This is one execution
+per setting, not a statistically established speedup. Exact measurements and
+provenance are included as sanitized JSON alongside the report.
+
 The normal Rust tests prove overlap and backpressure with gates and exact counters,
 not elapsed-time thresholds. Two opt-in benchmark CLIs quantify trade-offs:
 
