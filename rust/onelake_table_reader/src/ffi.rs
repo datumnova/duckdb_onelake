@@ -32,7 +32,10 @@ unsafe fn report(
         Err(error) => {
             let status = match error {
                 ReadError::InvalidRequest(_) => 1,
-                ReadError::Http { .. } | ReadError::Transport => 2,
+                ReadError::Http { .. }
+                | ReadError::Transport
+                | ReadError::BodyTimeout
+                | ReadError::BodyRead => 2,
                 ReadError::Allocation | ReadError::Arrow | ReadError::SchemaChanged => 3,
                 ReadError::Cancelled => 4,
                 ReadError::Expired => 5,

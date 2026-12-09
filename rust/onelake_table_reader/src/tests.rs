@@ -521,6 +521,43 @@ fn cancellation_and_expiry_do_not_start_another_stream() {
 
 struct ResetAfterBytes(Cursor<Vec<u8>>);
 
+struct FailAfterBytes {
+    input: Cursor<Vec<u8>>,
+    kind: io::ErrorKind,
+}
+
+impl Read for FailAfterBytes {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        if self.input.position() as usize == self.input.get_ref().len() {
+            Err(io::Error::new(self.kind, "sensitive transport details"))
+        } else {
+            self.input.read(bytes)
+        }
+    }
+}
+
+#[test]
+fn body_errors_survive_arrow_decoding_without_exposing_transport_details() {
+    for (kind, expected) in [
+        (io::ErrorKind::TimedOut, "OneLake stream body timed out"),
+        (
+            io::ErrorKind::ConnectionReset,
+            "OneLake stream body read failed",
+        ),
+    ] {
+        let body = FailAfterBytes {
+            input: Cursor::new(encoded("Price", &[Some(10.0)])),
+            kind,
+        };
+        let (mut reader, _) = reader_with_bodies(vec![Box::new(body)]);
+        assert!(reader.next().unwrap().is_ok());
+        let error = reader.next().unwrap().unwrap_err().to_string();
+        assert!(error.contains(expected), "{error}");
+        assert!(!error.contains("sensitive"));
+        assert!(reader.next().is_none());
+    }
+}
+
 struct CancelAtEof {
     input: Cursor<Vec<u8>>,
     cancellation: Arc<Mutex<Option<Cancellation>>>,

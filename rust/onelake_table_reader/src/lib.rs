@@ -36,6 +36,10 @@ pub enum ReadError {
     },
     #[error("OneLake transport failed")]
     Transport,
+    #[error("OneLake stream body timed out")]
+    BodyTimeout,
+    #[error("OneLake stream body read failed")]
+    BodyRead,
     #[error("Invalid OneLake read allocation")]
     Allocation,
     #[error("Invalid, unsupported, or incomplete Arrow stream")]
@@ -375,6 +379,25 @@ struct DecodedStream {
     read_ns: Arc<AtomicU64>,
 }
 
+fn decode_error(error: ArrowError) -> ReadError {
+    if let ArrowError::IoError(_, error) = error {
+        if error.kind() == io::ErrorKind::TimedOut
+            || error
+                .get_ref()
+                .and_then(|source| source.downcast_ref::<reqwest::Error>())
+                .is_some_and(reqwest::Error::is_timeout)
+        {
+            return ReadError::BodyTimeout;
+        }
+        if error.kind() != io::ErrorKind::InvalidData
+            && error.kind() != io::ErrorKind::UnexpectedEof
+        {
+            return ReadError::BodyRead;
+        }
+    }
+    ReadError::Arrow
+}
+
 impl DecodedStream {
     fn schema(&self) -> SchemaRef {
         self.reader.schema()
@@ -394,7 +417,7 @@ impl DecodedStream {
             state.check()?;
             result
                 .map(|batch| {
-                    let batch = batch.map_err(|_| ReadError::Arrow)?;
+                    let batch = batch.map_err(decode_error)?;
                     match projection {
                         Some(indices) => batch.project(indices).map_err(|_| ReadError::Arrow),
                         None => Ok(batch),
@@ -422,7 +445,7 @@ fn decode_stream(
     });
     let start = metrics.start();
     let result = StreamReader::try_new_unbuffered(FramedReader::new(body, state.clone()), None)
-        .map_err(|_| ReadError::Arrow);
+        .map_err(decode_error);
     let ns = elapsed(start).saturating_sub(read_ns.load(Ordering::Relaxed));
     metrics.update(|m| m.ipc_processing_ns += ns);
     state.check()?;

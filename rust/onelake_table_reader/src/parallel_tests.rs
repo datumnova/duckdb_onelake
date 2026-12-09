@@ -28,6 +28,23 @@ fn bodies(count: usize) -> Vec<Box<dyn Read + Send>> {
 }
 
 #[test]
+fn parallel_body_timeout_remains_the_terminal_error() {
+    let metrics = Metrics::enabled();
+    let mut input = bodies(16);
+    input[0] = Box::new(FailAfterBytes {
+        input: Cursor::new(encoded("Price", &[Some(10.0)])),
+        kind: io::ErrorKind::TimedOut,
+    });
+    let mut reader = parallel(input, 8, metrics.clone());
+    let error = reader.by_ref().find_map(Result::err).unwrap().to_string();
+    assert!(error.contains("OneLake stream body timed out"), "{error}");
+    assert!(!error.contains("sensitive"));
+    assert!(reader.next().is_none());
+    assert_eq!(metrics.snapshot().errors, 1);
+    assert_eq!(metrics.snapshot().completions, 0);
+}
+
+#[test]
 fn validates_client_local_budget_before_network() {
     let mut value = serde_json::json!({
         "baseUrl": request().base_url, "workspaceId": request().workspace_id,
