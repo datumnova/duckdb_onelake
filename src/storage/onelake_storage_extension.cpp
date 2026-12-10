@@ -11,6 +11,7 @@
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/common/types/value.hpp"
 #include <vector>
+#include <chrono>
 
 namespace duckdb {
 
@@ -203,7 +204,7 @@ static OneLakeWorkspace ResolveWorkspace(ClientContext &context, OneLakeCredenti
 
 	if (LooksLikeGuid(token)) {
 		OneLakeWorkspace workspace;
-		workspace.id = token;
+		workspace.id = StringUtil::Lower(token);
 		workspace.name = token;
 		workspace.display_name = token;
 		return workspace;
@@ -264,12 +265,54 @@ unique_ptr<Catalog> OneLakeStorageExtension::AttachInternal(optional_ptr<Storage
 	ONELAKE_LOG_INFO(&context, "[attach] Resolving workspace='%s' lakehouse='%s'", workspace_token.c_str(),
 	                 default_lakehouse.c_str());
 
-	// Check for unsupported options
+	OneLakeReadMode read_mode = OneLakeReadMode::DIRECT_FILES;
+	bool read_cache = false;
+	int64_t read_cache_ttl_seconds = 0;
+	bool has_cache_ttl = false;
+	// Validate the mode before performing authentication or discovery.
 	for (auto &option : info.options) {
+		if (StringUtil::CIEquals(option.first, "read_cache_ttl_seconds")) {
+			has_cache_ttl = true;
+			if (option.second.IsNull() || !option.second.type().IsIntegral()) {
+				throw InvalidInputException("READ_CACHE_TTL_SECONDS must be a positive integer");
+			}
+			read_cache_ttl_seconds = option.second.GetValue<int64_t>();
+			auto remaining = std::chrono::steady_clock::time_point::max() - std::chrono::steady_clock::now();
+			if (read_cache_ttl_seconds <= 0 ||
+			    read_cache_ttl_seconds > std::chrono::duration_cast<std::chrono::seconds>(remaining).count()) {
+				throw InvalidInputException("READ_CACHE_TTL_SECONDS must be positive and fit the monotonic clock");
+			}
+		}
+		if (StringUtil::CIEquals(option.first, "read_cache")) {
+			if (!option.second.IsNull() && StringUtil::CIEquals(option.second.ToString(), "PARQUET")) {
+				read_cache = true;
+			} else if (option.second.IsNull() || !StringUtil::CIEquals(option.second.ToString(), "OFF")) {
+				throw InvalidInputException("READ_CACHE must be OFF or PARQUET");
+			}
+		}
+		if (StringUtil::CIEquals(option.first, "read_mode")) {
+			if (!option.second.IsNull() && StringUtil::CIEquals(option.second.ToString(), "TABLE_API")) {
+				read_mode = OneLakeReadMode::TABLE_API;
+			} else if (!option.second.IsNull() && StringUtil::CIEquals(option.second.ToString(), "DIRECT_FILES")) {
+				read_mode = OneLakeReadMode::DIRECT_FILES;
+			} else {
+				throw InvalidInputException("READ_MODE must be TABLE_API or DIRECT_FILES");
+			}
+		}
 		if (StringUtil::CIEquals(option.first, "default_lakehouse")) {
 			throw InvalidInputException("DEFAULT_LAKEHOUSE option is not supported. Specify lakehouse in ATTACH path: "
 			                            "'workspace-name/lakehouse-name.Lakehouse'");
 		}
+	}
+
+	if (read_cache && read_mode != OneLakeReadMode::TABLE_API) {
+		throw InvalidInputException("READ_CACHE PARQUET requires READ_MODE TABLE_API");
+	}
+	if (read_cache && !has_cache_ttl) {
+		throw InvalidInputException("READ_CACHE PARQUET requires an explicit positive READ_CACHE_TTL_SECONDS");
+	}
+	if (has_cache_ttl && !read_cache) {
+		throw InvalidInputException("READ_CACHE_TTL_SECONDS requires READ_CACHE PARQUET");
 	}
 
 	// Try to auto-create secrets from environment variables on every attach
@@ -277,7 +320,7 @@ unique_ptr<Catalog> OneLakeStorageExtension::AttachInternal(optional_ptr<Storage
 
 	// Resolve credentials using the most specific secret available
 	auto catalog_transaction = CatalogTransaction::GetSystemCatalogTransaction(context);
-	const auto secret_candidate_path = "onelake://" + workspace_token;
+	const auto secret_candidate_path = "onelake://" + workspace_token + "/" + default_lakehouse;
 	auto secret_match = secret_manager.LookupSecret(catalog_transaction, secret_candidate_path, "onelake");
 	if (!secret_match.HasMatch()) {
 		secret_match = secret_manager.LookupSecret(catalog_transaction, "onelake://", "onelake");
@@ -302,7 +345,7 @@ unique_ptr<Catalog> OneLakeStorageExtension::AttachInternal(optional_ptr<Storage
 	ONELAKE_LOG_INFO(&context, "[attach] Workspace resolved to id=%s", workspace_id.c_str());
 
 	if (!StringUtil::CIEquals(workspace_id, workspace_token)) {
-		const auto refined_secret_path = "onelake://" + workspace_id;
+		const auto refined_secret_path = "onelake://" + workspace_id + "/" + default_lakehouse;
 		auto refined_match = secret_manager.LookupSecret(catalog_transaction, refined_secret_path, "onelake");
 		if (refined_match.HasMatch() && refined_match.GetSecret().GetName() != secret_match.GetSecret().GetName()) {
 			credentials = ExtractCredentialsFromSecret(refined_match.GetSecret());
@@ -310,7 +353,8 @@ unique_ptr<Catalog> OneLakeStorageExtension::AttachInternal(optional_ptr<Storage
 		}
 	}
 
-	return make_uniq<OneLakeCatalog>(db, workspace_id, name, std::move(credentials), std::move(default_lakehouse));
+	return make_uniq<OneLakeCatalog>(db, workspace_id, name, std::move(credentials), std::move(default_lakehouse),
+	                                 read_mode, read_cache, read_cache_ttl_seconds);
 }
 
 unique_ptr<TransactionManager>

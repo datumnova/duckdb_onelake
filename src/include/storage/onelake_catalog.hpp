@@ -6,8 +6,10 @@
 #include "duckdb/main/attached_database.hpp"
 
 namespace duckdb {
+class OneLakeCacheLifetime;
 
 class OneLakeSchemaEntry;
+enum class OneLakeReadMode { TABLE_API, DIRECT_FILES };
 
 /// @brief Represents a OneLake workspace as a DuckDB Catalog.
 ///
@@ -22,8 +24,11 @@ public:
 	/// @param credentials The credentials for accessing OneLake.
 	/// @param default_schema The default schema (lakehouse) to use.
 	explicit OneLakeCatalog(AttachedDatabase &db_p, const string &workspace_id, const string &catalog_name,
-	                        OneLakeCredentials credentials, string default_schema = string());
+	                        OneLakeCredentials credentials, string default_schema = string(),
+	                        OneLakeReadMode read_mode = OneLakeReadMode::DIRECT_FILES, bool read_cache = false,
+	                        int64_t read_cache_ttl_seconds = 0);
 	~OneLakeCatalog() override;
+	void OnDetach(ClientContext &context) override;
 
 	string workspace_id;
 	AccessMode access_mode;
@@ -59,6 +64,19 @@ public:
 	string GetDBPath() override;
 
 	void ClearCache();
+	bool UsesTableAPI() const {
+		return read_mode == OneLakeReadMode::TABLE_API;
+	}
+	bool UsesReadCache() const {
+		return read_cache;
+	}
+	int64_t ReadCacheTTLSeconds() const {
+		return read_cache_ttl_seconds;
+	}
+	shared_ptr<OneLakeCacheLifetime> ReadCacheLifetime() const {
+		return read_cache_lifetime;
+	}
+	void RequireWriteSupport() const;
 
 	// Getters for OneLake-specific properties
 
@@ -95,7 +113,12 @@ public:
 	}
 
 private:
+	const OneLakeReadMode read_mode;
+	const bool read_cache;
+	const int64_t read_cache_ttl_seconds;
+	const shared_ptr<OneLakeCacheLifetime> read_cache_lifetime;
 	OneLakeSchemaSet schemas;
+	mutable mutex default_schema_lock;
 	string default_schema;
 	string configured_default_preference;
 	bool user_configured_default;

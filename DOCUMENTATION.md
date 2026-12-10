@@ -1,5 +1,15 @@
 # DuckDB OneLake Extension Documentation
 
+> **Read-mode migration:** ATTACH defaults to `DIRECT_FILES`, the Delta/Iceberg-aware
+> direct Parquet path described by the file-scan diagrams and write examples below.
+> Explicitly select `READ_MODE 'TABLE_API'` for OneLake RLS/CLS through secured Arrow
+> reads. There is no automatic security detection or fallback between modes.
+> See [Read modes](README.md#read-modes) for examples and migration guidance, and
+> [Secured reads](README.md#secured-reads-preview) for schema-binding cost,
+> projection, caching and failure semantics. TABLE_API rejects writes
+> until independent write authorization and complete writer-schema handling are
+> implemented. A successful secured read never authorizes a file write.
+
 ## Table of Contents
 - [Overview](#overview)
 - [Architecture](#architecture)
@@ -27,6 +37,13 @@ The DuckDB OneLake extension enables seamless integration between DuckDB and Mic
 - **Delta DML Support**: `INSERT`, physical `CREATE TABLE`, `DROP TABLE`, `DELETE`, and `UPDATE` statements backed by the bundled Rust writer and OneLake storage APIs (no `RETURNING` clauses yet; destructive operations require an opt-in setting).
 
 ## Request Workflow
+
+This diagram describes `DIRECT_FILES`. For `TABLE_API`, endpoint/catalog discovery
+and Get table metadata establish the bind schema without opening a read session.
+Execution requests projected Arrow streams, validates their schema, and evaluates
+remaining SQL locally. An explicitly enabled TTL cache may reuse previously
+authorized results; it is not a fresh authorization check. Neither mode falls
+back to the other.
 
 The following diagram illustrates the flow of a request from attachment to data retrieval, highlighting the performance optimizations:
 
@@ -195,13 +212,15 @@ CREATE SECRET onelake (
 
 #### 3. Credential Chain
 
-Supports multiple authentication fallback mechanisms:
+Supports the explicitly ordered `cli` and `env` steps. `cli` uses Azure CLI only,
+not the SDK's default credential chain. Service principal authentication is a
+separate provider, as shown above; managed identity is not a chain step.
 
 ```sql
 CREATE SECRET onelake (
     TYPE ONELAKE,
     PROVIDER credential_chain,
-    CHAIN 'cli;service_principal;managed_identity'
+    CHAIN 'cli;env'
 );
 ```
 
@@ -305,7 +324,7 @@ The attachment process establishes the connection between DuckDB and a specific 
 -- Required format: workspace-name/lakehouse-name.Lakehouse
 ATTACH 'workspace-name/lakehouse-name.Lakehouse' 
     AS my_onelake 
-    (TYPE ONELAKE);
+    (TYPE ONELAKE, READ_MODE 'DIRECT_FILES');
 ```
 
 ### Attachment Flow

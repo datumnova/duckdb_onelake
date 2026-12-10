@@ -1,0 +1,172 @@
+# name: test/sql/onelake_read_modes.test
+# description: Validate direct-file defaults and explicit secured modes before discovery
+# group: [sql]
+
+require onelake
+
+query I
+SELECT current_setting('onelake_enable_read_metrics');
+----
+false
+
+statement error
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS invalid_cache (TYPE ONELAKE, READ_CACHE 'AUTO');
+----
+READ_CACHE must be OFF or PARQUET
+
+statement error
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS invalid_cache (TYPE ONELAKE, READ_CACHE 'PARQUET', READ_MODE 'DIRECT_FILES');
+----
+READ_CACHE PARQUET requires READ_MODE TABLE_API
+
+# READ_CACHE must not implicitly switch the default direct-file reader to Arrow.
+statement error
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS invalid_cache (TYPE ONELAKE, READ_CACHE 'PARQUET');
+----
+READ_CACHE PARQUET requires READ_MODE TABLE_API
+
+statement error
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS invalid_cache (TYPE ONELAKE, READ_MODE 'TABLE_API', READ_CACHE 'PARQUET');
+----
+requires an explicit positive READ_CACHE_TTL_SECONDS
+
+statement error
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS invalid_cache (TYPE ONELAKE, READ_MODE 'TABLE_API', READ_CACHE 'PARQUET', READ_CACHE_TTL_SECONDS 0);
+----
+must be positive and fit the monotonic clock
+
+statement error
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-000000000002' AS invalid_cache (TYPE ONELAKE, READ_MODE 'TABLE_API', READ_CACHE 'PARQUET', READ_CACHE_TTL_SECONDS -1);
+----
+must be positive and fit the monotonic clock
+
+statement error
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS invalid_cache (TYPE ONELAKE, READ_MODE 'TABLE_API', READ_CACHE 'PARQUET', READ_CACHE_TTL_SECONDS 1.5);
+----
+must be a positive integer
+
+statement error
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS invalid_cache (TYPE ONELAKE, READ_MODE 'TABLE_API', READ_CACHE 'PARQUET', READ_CACHE_TTL_SECONDS 'forever');
+----
+must be a positive integer
+
+statement error
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS invalid_cache (TYPE ONELAKE, READ_MODE 'TABLE_API', READ_CACHE 'PARQUET', READ_CACHE_TTL_SECONDS true);
+----
+must be a positive integer
+
+statement error
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS invalid_cache (TYPE ONELAKE, READ_MODE 'TABLE_API', READ_CACHE 'PARQUET', READ_CACHE_TTL_SECONDS NULL);
+----
+NULL is not supported as a valid option
+
+statement error
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS invalid_cache (TYPE ONELAKE, READ_MODE 'TABLE_API', READ_CACHE 'PARQUET', READ_CACHE_TTL_SECONDS 9223372036854775807);
+----
+must be positive and fit the monotonic clock
+
+statement error
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS invalid_cache (TYPE ONELAKE, READ_MODE 'TABLE_API', READ_CACHE 'OFF', READ_CACHE_TTL_SECONDS 300);
+----
+READ_CACHE_TTL_SECONDS requires READ_CACHE PARQUET
+
+statement error
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS invalid_cache (TYPE ONELAKE, READ_MODE 'TABLE_API', READ_CACHE 'PARQUET', READ_CACHE_TTL_SECONDS 18446744073709551616);
+----
+out of range
+
+statement error
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS invalid_mode (TYPE ONELAKE, READ_MODE 'AUTO');
+----
+READ_MODE must be TABLE_API or DIRECT_FILES
+
+statement error
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS invalid_mode (TYPE ONELAKE, READ_MODE NULL);
+----
+NULL is not supported as a valid option
+
+statement ok
+CREATE SECRET read_modes_secret (TYPE ONELAKE, PROVIDER credential_chain, CHAIN 'env');
+
+# GUID attachment is lazy and does not contact the service.
+statement ok
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS files_default (TYPE ONELAKE, READ_ONLY);
+
+statement error
+CREATE SCHEMA files_default.blocked;
+----
+read-only mode
+
+statement ok
+DETACH files_default;
+
+statement ok
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS secured_explicit (TYPE ONELAKE, READ_MODE 'table_api', READ_ONLY);
+
+statement ok
+SET VARIABLE AZURE_STORAGE_TOKEN = 'not-a-token';
+
+statement ok
+SET onelake_enable_read_metrics=true;
+
+# The explicit env provider must neither switch to CLI nor fall back to file discovery.
+statement error
+SELECT * FROM secured_explicit.dbo.unavailable;
+----
+A caller Entra token is required
+
+query I
+SELECT value > 0 FROM onelake_read_metrics() WHERE phase='shared' AND metric='token_calls';
+----
+true
+
+query I
+SELECT sum(value) FROM onelake_read_metrics() WHERE metric IN ('metadata_requests', 'allocation_requests', 'stream_requests');
+----
+0
+
+statement ok
+CREATE TEMP TABLE metrics_before AS SELECT * FROM onelake_read_metrics();
+
+statement ok
+SET onelake_enable_read_metrics=false;
+
+statement error
+SELECT * FROM secured_explicit.dbo.unavailable;
+----
+A caller Entra token is required
+
+query I
+SELECT count(*) FROM metrics_before b JOIN onelake_read_metrics() m USING (phase, metric) WHERE b.value <> m.value;
+----
+0
+
+statement ok
+DROP TABLE metrics_before;
+
+statement ok
+RESET VARIABLE AZURE_STORAGE_TOKEN;
+
+statement ok
+DETACH secured_explicit;
+
+statement ok
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS cached_request (TYPE ONELAKE, READ_MODE 'TABLE_API', READ_CACHE 'parquet', READ_CACHE_TTL_SECONDS 300);
+
+statement ok
+DETACH cached_request;
+
+statement ok
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS cache_off (TYPE ONELAKE, READ_CACHE 'off');
+
+statement ok
+DETACH cache_off;
+
+statement ok
+ATTACH '00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000002' AS legacy_explicit (TYPE ONELAKE, READ_MODE 'direct_files');
+
+statement ok
+DETACH legacy_explicit;
+
+statement ok
+DROP SECRET read_modes_secret;

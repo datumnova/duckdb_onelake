@@ -110,7 +110,7 @@ void EnsureHttpBearerSecret(ClientContext &context, OneLakeCatalog &catalog, con
 		if (scope_list.empty()) {
 			return;
 		}
-		auto token_value = OneLakeAPI::GetAccessToken(credentials, OneLakeTokenAudience::OneLakeDfs);
+		auto token_value = OneLakeAPI::GetAccessToken(context, credentials, OneLakeTokenAudience::OneLakeDfs);
 
 		size_t current_hash = 0;
 		for (const auto &s : scope_list) {

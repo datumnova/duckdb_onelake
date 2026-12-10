@@ -174,8 +174,8 @@ OneLakeDeltaWriteRequest BuildWriteRequest(ClientContext &context, OneLakeCatalo
                                            OneLakeTableEntry &table_entry) {
 	OneLakeDeltaWriteRequest request;
 	request.table_uri = ResolveTableUri(context, catalog, table_entry);
-	request.token_json =
-	    SerializeTokenJson(OneLakeAPI::GetAccessToken(catalog.GetCredentials(), OneLakeTokenAudience::OneLakeDfs));
+	request.token_json = SerializeTokenJson(
+	    OneLakeAPI::GetAccessToken(context, catalog.GetCredentials(), OneLakeTokenAudience::OneLakeDfs));
 	request.column_names = table_entry.GetColumns().GetColumnNames();
 
 	// Get write mode from settings (default: append)
